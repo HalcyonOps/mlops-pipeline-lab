@@ -31,18 +31,21 @@ A production-grade MLOps deployment pipeline that takes a pre-trained HuggingFac
 - Syft SBOM generation as build artifact
 - Push to GitHub Container Registry (ghcr.io)
 
-### CI/CD
-- **GitHub Actions** (`.github/workflows/`) — primary, fully functional, runs on push
-- **GitLab CI** (`.gitlab-ci.yml`) — included as a functional reference config; tested against GitLab.com is a longer-term goal
-- Pipeline stages: lint → test → build → scan → push → deploy
-- Security scanning gate: CRITICAL findings block; HIGH findings stay visible
-  for review and base-image maintenance
+### CI and publication
+- `.github/workflows/ci.yml` runs on PRs targeting `main` and pushes to `main`.
+  It lints and tests the app, builds the image, blocks on CRITICAL Trivy
+  findings and uploads the Syft SBOM.
+- Only pushes to `main` publish the short SHA and `latest` tags to GHCR.
+- `.gitlab-ci.yml` is a reference configuration.
 
-### GitOps Deployment
-- ArgoCD application manifests watching the repo for changes
-- Target: local K3s cluster
-- Kubernetes manifests in `k8s/` directory (Deployment, Service, Ingress, HPA)
-- Namespace isolation for the ML workload
+### GitOps deployment
+- `argocd/application.yml` configures Argo CD to reconcile `k8s/` on
+  `main` into the local K3s cluster's `ml-serving` namespace. Publishing an
+  image alone leaves the Deployment's pod template unchanged.
+- Check the repository and image names before a rollout. CI derives
+  `ghcr.io/halcyonops/mlops-pipeline-lab` from the current repository.
+  The Argo CD source, `k8s/deployment.yml` image and
+  `policies/require-scan.yml` registry rule still point to R055LE.
 
 ### Observability Stack
 - Prometheus: scrape FastAPI app metrics + K8s cluster metrics
@@ -51,8 +54,8 @@ A production-grade MLOps deployment pipeline that takes a pre-trained HuggingFac
 - All deployed via Helm charts or manifests in `monitoring/`
 
 ### Policy Enforcement
-- OPA/Kyverno policies in `policies/`
-- Enforce: only scanned images deploy, SBOM must exist, non-root containers only, resource limits required
+- Kyverno checks the image registry, SBOM annotation, non-root execution
+  and resource limits. Verify scan results and the SBOM artifact in CI.
 - Ties directly to the container-hardening-lab project narrative
 
 ## Directory Structure
@@ -114,22 +117,20 @@ mlops-pipeline-lab/
 - **Kubernetes:** K3s (local)
 - **GitOps:** ArgoCD
 - **Monitoring:** Prometheus, Grafana, Loki
-- **Security:** Trivy (vuln scan), Syft (SBOM), OPA or Kyverno (policy)
+- **Security:** Trivy (vuln scan), Syft (SBOM), Kyverno (policy)
 - **IaC:** Kubernetes manifests (YAML), Helm where appropriate
 
-## Build Order
+## Maintenance and validation
 
-Recommended implementation sequence:
-
-1. **App first** — FastAPI + HuggingFace model loading + /predict endpoint + basic tests
-2. **Dockerfile** — Multi-stage hardened build, verify it runs locally
-3. **CI pipeline** — GitHub Actions: lint, test, build, scan, push to GHCR
-4. **K8s manifests** — Deployment, Service, get it running on K3s manually
-5. **ArgoCD** — GitOps automation pointing at the k8s/ directory
-6. **Monitoring** — Deploy Prometheus/Grafana/Loki, wire up dashboards
-7. **Policies** — OPA/Kyverno enforcement rules
-8. **GitLab CI** — Port the pipeline config, test against GitLab.com (stretch goal)
-9. **Docs + README** — Architecture diagrams, setup guide, polish
+- Follow `docs/setup.md` for local setup. From the repo root in a Python
+  3.12 virtual environment, mirror the CI checks with
+  `pip install -r app/requirements.txt ruff`, `ruff check app/` and
+  `pytest app/tests/ -v`. Prediction tests may download the model on first use.
+- For container changes, run `docker build -f docker/Dockerfile -t sentiment-api:local .`
+  and check the scan and SBOM in CI. See `docs/pipeline.md` for the release flow.
+- For manifest changes, compare the Deployment with the policies in
+  `policies/`. Check Argo CD sync and workload health separately after an
+  approved rollout.
 
 ## Key Constraints
 
